@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Plus, 
   Search, 
@@ -20,7 +20,9 @@ import {
   Sparkles,
   ArrowRight,
   Sliders,
-  Settings
+  Settings,
+  GripVertical,
+  Lock
 } from 'lucide-react';
 import { Task, Project, Client, WorkspaceMember, TaskStatus, Comment } from '../lib/types';
 import { cn } from '../lib/utils';
@@ -42,6 +44,7 @@ interface TaskEngineProps {
   onAddStatus: (name: string, color: string, order: number) => Promise<{ success: boolean; error?: string }>;
   onUpdateStatus: (id: string, name: string, color: string, order: number) => Promise<{ success: boolean; error?: string }>;
   onDeleteStatus: (id: string) => Promise<{ success: boolean; error?: string }>;
+  onReorderStatuses: (newOrderedStatuses: TaskStatus[]) => Promise<{ success: boolean; error?: string }>;
 }
 
 const STATUS_COLORS = [
@@ -91,7 +94,20 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
   onAddStatus,
   onUpdateStatus,
   onDeleteStatus,
+  onReorderStatuses,
 }) => {
+  const sortedStatuses = [...statuses].sort((a, b) => a.order - b.order);
+
+  const isTaskCompleted = (taskToCheck: Task) => {
+    const status = statuses.find(s => s.id === taskToCheck.status_id);
+    if (!status) return false;
+    const normalized = (status.name || status.label || '').toLowerCase();
+    return normalized === 'completed' || normalized === 'done' || normalized === 'finished';
+  };
+
+  const [draggedStatusIndex, setDraggedStatusIndex] = useState<number | null>(null);
+  const [dragOverStatusIndex, setDragOverStatusIndex] = useState<number | null>(null);
+
   const [taskView, setTaskView] = useState<'list' | 'kanban' | 'timeline' | 'calendar' | 'table'>('kanban');
   const [searchTerm, setSearchTerm] = useState('');
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -125,7 +141,99 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
   // Selected task editing state
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [aiChecklist, setAiChecklist] = useState<Array<{ title: string; description: string; priority: string; done?: boolean }>>([]);
+  const [aiChecklistTaskId, setAiChecklistTaskId] = useState<string | null>(null);
   const [newCommentText, setNewCommentText] = useState('');
+
+  // Custom checklist states
+  const [manualItemTitle, setManualItemTitle] = useState('');
+  const [manualItemPriority, setManualItemPriority] = useState<string>('medium');
+  const [integrationFeedback, setIntegrationFeedback] = useState<string | null>(null);
+
+  const handleToggleChecklistItem = (index: number) => {
+    if (!selectedTask) return;
+    const currentChecklist = selectedTask.checklist ? [...selectedTask.checklist] : [];
+    if (currentChecklist[index]) {
+      currentChecklist[index] = {
+        ...currentChecklist[index],
+        done: !currentChecklist[index].done
+      };
+    }
+    const updatedTask = { ...selectedTask, checklist: currentChecklist };
+    setSelectedTask(updatedTask);
+    onUpdateTask(updatedTask);
+  };
+
+  const handleAddManualChecklistItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTask || !manualItemTitle.trim()) return;
+    const currentChecklist = selectedTask.checklist ? [...selectedTask.checklist] : [];
+    const newItem = {
+      title: manualItemTitle.trim(),
+      description: 'Manually added instruction step',
+      priority: manualItemPriority,
+      done: false
+    };
+    const updatedChecklist = [...currentChecklist, newItem];
+    const updatedTask = { ...selectedTask, checklist: updatedChecklist };
+    setSelectedTask(updatedTask);
+    onUpdateTask(updatedTask);
+    
+    setManualItemTitle('');
+    setManualItemPriority('medium');
+    
+    setIntegrationFeedback('Successfully added checklist item!');
+    setTimeout(() => setIntegrationFeedback(null), 3000);
+  };
+
+  const handleDeleteChecklistItem = (index: number) => {
+    if (!selectedTask) return;
+    const currentChecklist = selectedTask.checklist ? [...selectedTask.checklist] : [];
+    currentChecklist.splice(index, 1);
+    const updatedTask = { ...selectedTask, checklist: currentChecklist };
+    setSelectedTask(updatedTask);
+    onUpdateTask(updatedTask);
+    
+    setIntegrationFeedback('Removed checklist item.');
+    setTimeout(() => setIntegrationFeedback(null), 3000);
+  };
+
+  const handleAddAllAiChecklistItems = () => {
+    if (!selectedTask || aiChecklist.length === 0) return;
+    const currentChecklist = selectedTask.checklist ? [...selectedTask.checklist] : [];
+    
+    const newItems = aiChecklist.map(item => ({
+      title: item.title,
+      description: item.description,
+      priority: item.priority,
+      done: false
+    }));
+    
+    const updatedChecklist = [...currentChecklist, ...newItems];
+    const updatedTask = { ...selectedTask, checklist: updatedChecklist };
+    setSelectedTask(updatedTask);
+    onUpdateTask(updatedTask);
+    
+    setIntegrationFeedback(`Integrated ${aiChecklist.length} suggested checklist items into the task!`);
+    setTimeout(() => setIntegrationFeedback(null), 3000);
+  };
+
+  const handleAddSingleAiChecklistItem = (item: typeof aiChecklist[0]) => {
+    if (!selectedTask) return;
+    const currentChecklist = selectedTask.checklist ? [...selectedTask.checklist] : [];
+    const newItem = {
+      title: item.title,
+      description: item.description,
+      priority: item.priority,
+      done: false
+    };
+    const updatedChecklist = [...currentChecklist, newItem];
+    const updatedTask = { ...selectedTask, checklist: updatedChecklist };
+    setSelectedTask(updatedTask);
+    onUpdateTask(updatedTask);
+    
+    setIntegrationFeedback(`Added "${item.title}" to active checklist!`);
+    setTimeout(() => setIntegrationFeedback(null), 3000);
+  };
 
   // 1. Filter tasks
   const filteredTasks = tasks.filter(t => {
@@ -158,6 +266,7 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
       const data = await res.json();
       if (data.checklist) {
         setAiChecklist(data.checklist.map((c: any) => ({ ...c, done: false })));
+        setAiChecklistTaskId(selectedTask?.id || null);
       }
     } catch (e) {
       console.error("AI operations error:", e);
@@ -286,7 +395,7 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
             onChange={(e) => setStatusFilter(e.target.value)}
           >
             <option value="all">📈 All Statuses</option>
-            {statuses.map(s => (
+            {sortedStatuses.map(s => (
               <option key={s.id} value={s.id}>⚙️ {s.label}</option>
             ))}
           </select>
@@ -338,7 +447,7 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
       {/* Render selected view */}
       {taskView === 'kanban' && (
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4 overflow-x-auto pb-4">
-          {statuses.map((status) => {
+          {sortedStatuses.map((status) => {
             const statusTasks = filteredTasks.filter(t => t.status_id === status.id);
             return (
               <div 
@@ -387,9 +496,23 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
+                          <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed font-medium">
                             {task.description || 'No work description provided.'}
                           </p>
+
+                          {task.blocked_by_ids && task.blocked_by_ids.length > 0 && (() => {
+                            const activeBlockers = task.blocked_by_ids.filter(id => {
+                              const bTask = tasks.find(t => t.id === id);
+                              return bTask && !isTaskCompleted(bTask);
+                            });
+                            if (activeBlockers.length === 0) return null;
+                            return (
+                              <div className="flex items-center gap-1.5 p-1 px-2 bg-rose-50/75 border border-rose-100 rounded-md text-[10px] text-rose-700 font-bold max-w-full truncate">
+                                <Lock className="h-3 w-3 text-rose-500 shrink-0 animate-pulse" />
+                                <span className="truncate">Blocked by {activeBlockers.length} task{activeBlockers.length !== 1 ? 's' : ''}</span>
+                              </div>
+                            );
+                          })()}
 
                           {/* Render metadata icons */}
                           <div className="flex items-center justify-between pt-1 border-t border-slate-50">
@@ -468,7 +591,22 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
                     }}
                   >
                     <div className="col-span-6 md:col-span-5 pr-4">
-                      <p className="text-xs font-bold text-slate-800 line-clamp-1">{task.title}</p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-xs font-bold text-slate-800 line-clamp-1">{task.title}</p>
+                        {task.blocked_by_ids && task.blocked_by_ids.length > 0 && (() => {
+                          const activeBlockers = task.blocked_by_ids.filter(id => {
+                            const bTask = tasks.find(t => t.id === id);
+                            return bTask && !isTaskCompleted(bTask);
+                          });
+                          if (activeBlockers.length === 0) return null;
+                          return (
+                            <span className="inline-flex items-center gap-1 text-[8px] font-bold text-rose-700 bg-rose-50 border border-rose-100 px-1.5 py-0.5 rounded-sm" title={`Blocked by ${activeBlockers.length} active tasks`}>
+                              <Lock className="h-2.5 w-2.5 text-rose-500 animate-pulse" />
+                              Blocked ({activeBlockers.length})
+                            </span>
+                          );
+                        })()}
+                      </div>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">{task.description}</p>
                     </div>
 
@@ -739,7 +877,7 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
                     value={newStatusId}
                     onChange={(e) => setNewStatusId(e.target.value)}
                   >
-                    {statuses.map(s => (
+                    {sortedStatuses.map(s => (
                       <option key={s.id} value={s.id}>{s.label}</option>
                     ))}
                   </select>
@@ -770,6 +908,38 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
                     onChange={(e) => setNewDueDate(e.target.value)}
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-500 block mb-1">Blocked By (Task Dependencies)</label>
+                {tasks.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 italic font-semibold">No other tasks in this workspace to select as dependency.</p>
+                ) : (
+                  <div className="border border-slate-200/80 rounded-lg p-2.5 max-h-[110px] overflow-y-auto space-y-1.5 bg-slate-50/50">
+                    {tasks.map(t => (
+                      <label key={t.id} className="flex items-start gap-2 hover:bg-white p-1.5 rounded-md text-xs cursor-pointer text-slate-700 transition-colors border border-transparent hover:border-slate-100">
+                        <input
+                          type="checkbox"
+                          checked={newBlocks.includes(t.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setNewBlocks([...newBlocks, t.id]);
+                            } else {
+                              setNewBlocks(newBlocks.filter(id => id !== t.id));
+                            }
+                          }}
+                          className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold truncate text-slate-705">{t.title}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            Status: <span className="uppercase font-bold font-sans text-[8px] border px-1 rounded bg-slate-100">{statuses.find(s => s.id === t.status_id)?.label || 'N/A'}</span>
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 border-t border-slate-150 pt-3">
@@ -812,8 +982,117 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
               </p>
             </div>
 
-            {/* AI Generator Helper widget */}
-            <div className="bg-emerald-50/50 rounded-xl p-4 border border-emerald-100/40 space-y-2">
+            {/* 1. INTERACTIVE ACTIVE TASK CHECKLIST CONFIGURATION */}
+            <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/60 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
+                  <Check className="h-4 w-4 text-indigo-600 font-bold" />
+                  Active Task Checklist
+                </span>
+                <span className="text-[10px] font-mono text-slate-400 bg-white border border-slate-100 px-2 py-0.5 rounded-full">
+                  {selectedTask.checklist ? selectedTask.checklist.filter(c => c.done).length : 0} / {selectedTask.checklist ? selectedTask.checklist.length : 0} Done
+                </span>
+              </div>
+
+              {/* Checklist Items list */}
+              <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1">
+                {!selectedTask.checklist || selectedTask.checklist.length === 0 ? (
+                  <p className="text-xs text-slate-400 font-medium italic text-center py-4">
+                    No active checklist items configured. Use the AI Assistant or form below to populate steps.
+                  </p>
+                ) : (
+                  selectedTask.checklist.map((item, idx) => (
+                    <div key={idx} className="flex items-center justify-between p-2 hover:bg-white rounded-lg border border-transparent hover:border-slate-100 transition-all gap-2 group">
+                      <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={!!item.done}
+                          onChange={() => handleToggleChecklistItem(idx)}
+                          className="mt-0.5 h-3.5 w-3.5 text-indigo-600 focus:ring-indigo-500 rounded border-slate-300 pointer-events-auto"
+                        />
+                        <div className="min-w-0">
+                          <span className={cn(
+                            "font-semibold text-slate-700 block text-xs truncate",
+                            item.done && "line-through text-slate-400"
+                          )}>
+                            {item.title}
+                          </span>
+                          {item.description && (
+                            <span className={cn(
+                              "text-[10px] text-slate-500 block truncate",
+                              item.done && "line-through text-slate-350"
+                            )}>
+                              {item.description}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={cn(
+                          "text-[8px] font-bold uppercase rounded px-1.5 py-0.5",
+                          item.priority === 'high' || item.priority === 'urgent' 
+                            ? "bg-rose-50 text-rose-700 border border-rose-100" 
+                            : item.priority === 'medium'
+                            ? "bg-amber-50 text-amber-700 border border-amber-100" 
+                            : "bg-slate-100 text-slate-600"
+                        )}>
+                          {item.priority}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteChecklistItem(idx)}
+                          className="p-1 text-slate-300 hover:text-rose-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                          title="Remove item"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Add Custom Item Inline form */}
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <input
+                  type="text"
+                  placeholder="Create custom checklist step..."
+                  value={manualItemTitle}
+                  onChange={(e) => setManualItemTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+                      handleAddManualChecklistItem(fakeEvent);
+                    }
+                  }}
+                  className="flex-1 bg-white border border-slate-200 text-xs py-1 px-2.5 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-indigo-500 placeholder-slate-400"
+                />
+                <select
+                  value={manualItemPriority}
+                  onChange={(e) => setManualItemPriority(e.target.value)}
+                  className="bg-white border border-slate-200 text-[10px] py-1 px-1.5 rounded-lg text-slate-600 focus:outline-hidden focus:ring-1 focus:ring-indigo-500 font-medium"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={(e) => handleAddManualChecklistItem(e)}
+                  disabled={!manualItemTitle.trim()}
+                  className="p-1 px-2.5 bg-slate-800 text-white rounded-lg hover:bg-slate-950 font-bold text-xs disabled:opacity-40"
+                  title="Add checklist item"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+
+            {/* 2. DEDICATED AI CHECKLIST SUGGESTIONS GENERATOR PANEL */}
+            <div className="bg-emerald-50/50 rounded-xl p-4 border border-emerald-100/40 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
                   <Cpu className="h-3.5 w-3.5 text-emerald-600" />
@@ -823,32 +1102,169 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
                   type="button"
                   onClick={() => handleAutoGenerateChecklist(selectedTask.title, selectedTask.description, selectedTask.project_id)}
                   disabled={isAiLoading}
-                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold text-[10px] px-2.5 py-1 rounded inline-flex items-center gap-1 transition-all"
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold text-[10px] px-2.5 py-1 rounded inline-flex items-center gap-1.5 shadow-xs hover:shadow-md transition-all cursor-pointer"
                 >
                   <Sparkles className="h-3 w-3" />
-                  {isAiLoading ? 'Decompartmentalizing...' : 'Generate Checklist Steps'}
+                  {isAiLoading ? 'Analyzing Structural Context...' : 'Generate AI Checklist Steps'}
                 </button>
               </div>
 
-              {aiChecklist.length > 0 && (
-                <div className="pt-2 text-xs border-t border-emerald-250/20 space-y-1.5 max-h-[140px] overflow-y-auto">
-                  <p className="font-semibold text-emerald-900 text-[11px] mb-1">Suggested Workflow Stages:</p>
-                  {aiChecklist.map((item, idx) => (
-                    <div key={idx} className="flex items-start gap-2 p-1.5 hover:bg-emerald-100/30 rounded">
-                      <input 
-                        type="checkbox" 
-                        id={`ai-item-${idx}`} 
-                        className="mt-0.5 text-emerald-600 focus:ring-emerald-500 rounded border-slate-200" 
-                      />
-                      <div>
-                        <span className="font-bold text-slate-800 block text-xs">{item.title}</span>
-                        <span className="text-[10px] text-slate-500 block">{item.description}</span>
-                        <span className="text-[8px] bg-emerald-100 text-emerald-800 font-bold uppercase rounded px-1">{item.priority}</span>
-                      </div>
-                    </div>
-                  ))}
+              {integrationFeedback && (
+                <div className="bg-indigo-50 border border-indigo-150 text-indigo-805 rounded-lg p-2 text-center text-[11px] font-bold animate-pulse">
+                  ✨ {integrationFeedback}
                 </div>
               )}
+
+              {aiChecklist.length > 0 && aiChecklistTaskId === selectedTask?.id && (
+                <div className="space-y-2 border-t border-emerald-100/50 pt-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="font-bold text-emerald-900 text-xs">Suggested Workflow Suggestions & Checklists:</p>
+                    <button
+                      type="button"
+                      onClick={handleAddAllAiChecklistItems}
+                      className="text-[10px] font-bold text-emerald-700 hover:text-emerald-950 flex items-center gap-1 hover:underline transition-all"
+                    >
+                      ⚡ Integrate All Suggested Steps
+                    </button>
+                  </div>
+                  
+                  <div className="space-y-1.5 max-h-[150px] overflow-y-auto pr-1 bg-white/65 p-2 rounded-lg border border-emerald-50">
+                    {aiChecklist.map((item, idx) => (
+                      <div key={idx} className="flex items-start justify-between gap-3 p-2 hover:bg-emerald-50/40 rounded border border-transparent hover:border-emerald-100/50 transition-all">
+                        <div className="space-y-0.5 flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-extrabold text-slate-800 block text-xs truncate">{item.title}</span>
+                            <span className={cn(
+                              "text-[7px] font-bold uppercase rounded px-1",
+                              item.priority === 'high' || item.priority === 'urgent'
+                                ? "bg-rose-100 text-rose-800"
+                                : item.priority === 'medium'
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-700"
+                            )}>
+                              {item.priority}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 block break-words leading-relaxed">{item.description}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAddSingleAiChecklistItem(item)}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] p-1 px-2 rounded-md transition-all shrink-0 cursor-pointer flex items-center gap-0.5"
+                          title="Integrate into Checklist"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 3. TASK DEPENDENCIES (BLOCKED BY) */}
+            <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/60 space-y-3">
+              <div className="flex items-center justify-between border-b border-gray-150 pb-2">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
+                  <Link2 className="h-4 w-4 text-rose-500 font-bold" />
+                  Task Dependencies (Blocked By)
+                </span>
+                {(() => {
+                  const activeBlockers = (selectedTask.blocked_by_ids || []).filter(id => {
+                    const blTask = tasks.find(t => t.id === id);
+                    return blTask && !isTaskCompleted(blTask);
+                  });
+                  return activeBlockers.length > 0 ? (
+                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-full">
+                      {activeBlockers.length} Active Blocker{activeBlockers.length !== 1 ? 's' : ''}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full">
+                      All Clear
+                    </span>
+                  );
+                })()}
+              </div>
+
+              {/* Dependencies List */}
+              <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
+                {selectedTask.blocked_by_ids && selectedTask.blocked_by_ids.length > 0 ? (
+                  <div className="space-y-1">
+                    {selectedTask.blocked_by_ids.map(id => {
+                      const bTask = tasks.find(t => t.id === id);
+                      if (!bTask) return null;
+                      const completed = isTaskCompleted(bTask);
+                      return (
+                        <div key={id} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-150 gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className={cn("font-semibold text-xs block truncate", completed ? "text-slate-400 line-through" : "text-slate-705")}>
+                              {bTask.title}
+                            </span>
+                            <span className="text-[10px] text-slate-500 flex items-center gap-1.5 font-medium mt-0.5">
+                              Status: 
+                              <span className={cn(
+                                "text-[8px] font-bold px-1.5 py-0.5 border rounded uppercase",
+                                getStatusColor(bTask.status_id, statuses)
+                              )}>
+                                {statuses.find(s => s.id === bTask.status_id)?.label}
+                              </span>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updatedBlockIds = (selectedTask.blocked_by_ids || []).filter(item => item !== id);
+                              const updatedTask = { ...selectedTask, blocked_by_ids: updatedBlockIds };
+                              setSelectedTask(updatedTask);
+                              onUpdateTask(updatedTask);
+                            }}
+                            className="text-[10px] font-bold text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-105 px-2 py-1 rounded shrink-0 transition-colors"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 text-center py-2 italic font-medium">No dependencies set for this task. Set up task dependencies below to prevent starting too early.</p>
+                )}
+              </div>
+
+              {/* Add Dependency Select Dropdown */}
+              {(() => {
+                const availableTasks = tasks.filter(t => 
+                  t.id !== selectedTask.id && 
+                  !(selectedTask.blocked_by_ids || []).includes(t.id)
+                );
+                if (availableTasks.length === 0) return null;
+                return (
+                  <div className="pt-2 border-t border-slate-150 flex items-center gap-2">
+                    <select
+                      id="add-dependency-select"
+                      className="flex-1 bg-white border border-slate-200 text-xs py-1.5 px-2.5 rounded-lg text-slate-700 font-medium focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        const updatedBlockIds = [...(selectedTask.blocked_by_ids || []), val];
+                        const updatedTask = { ...selectedTask, blocked_by_ids: updatedBlockIds };
+                        setSelectedTask(updatedTask);
+                        onUpdateTask(updatedTask);
+                        e.target.value = ""; // Reset dropdown
+                      }}
+                    >
+                      <option value="">+ Choose a task to block this task...</option>
+                      {availableTasks.map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({statuses.find(s => s.id === t.status_id)?.label || 'No Status'})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Quick status and priority dropdown switcher inside detail view */}
@@ -863,7 +1279,7 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
                   }}
                   className="w-full bg-slate-50 border border-slate-200 text-xs py-1.5 px-2 rounded-md font-medium text-slate-700"
                 >
-                  {statuses.map(s => (
+                  {sortedStatuses.map(s => (
                     <option key={s.id} value={s.id}>{s.label}</option>
                   ))}
                 </select>
@@ -974,49 +1390,108 @@ export const TaskEngine: React.FC<TaskEngineProps> = ({
               <div className="space-y-2">
                 <label className="text-[10px] font-bold text-slate-400 block uppercase tracking-wider">CONFIGURED STATUS OPTIONS</label>
                 <div className="border border-slate-100 rounded-xl divide-y divide-slate-100 max-h-[180px] overflow-y-auto bg-slate-50/20">
-                  {statuses.map((status) => (
-                    <div key={status.id} className="p-3 flex items-center justify-between hover:bg-slate-55 transition gap-4">
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <span className={cn("text-[10px] px-2 py-0.5 border rounded uppercase font-bold shrink-0", status.color)}>
-                          {status.label}
-                        </span>
-                        <span className="text-[10px] text-gray-400 font-mono">
-                          Order: {status.order}
-                        </span>
-                      </div>
-                      
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          onClick={() => {
-                            setEditingStatusId(status.id);
-                            setStatusFormName(status.label);
-                            setStatusFormColor(status.color);
-                            setStatusFormOrder(status.order);
-                            setStatusFormError('');
-                            setIsCreatingStatus(false);
-                          }}
-                          className="text-indigo-650 hover:text-indigo-800 text-xs font-bold font-sans"
-                        >
-                          Modify
-                        </button>
+                  {sortedStatuses.map((status, index) => {
+                    const isDragged = draggedStatusIndex === index;
+                    const isDragOver = dragOverStatusIndex === index;
+                    return (
+                      <div 
+                        key={status.id} 
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedStatusIndex(index);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', index.toString());
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverStatusIndex !== index) {
+                            setDragOverStatusIndex(index);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverStatusIndex === index) {
+                            setDragOverStatusIndex(null);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggedStatusIndex(null);
+                          setDragOverStatusIndex(null);
+                        }}
+                        onDrop={async (e) => {
+                          e.preventDefault();
+                          const originalIdx = draggedStatusIndex;
+                          setDraggedStatusIndex(null);
+                          setDragOverStatusIndex(null);
+                          
+                          if (originalIdx === null || originalIdx === index) return;
+                          
+                          // Rearrange sortedStatuses
+                          const updatedList = [...sortedStatuses];
+                          const [reorderedItem] = updatedList.splice(originalIdx, 1);
+                          updatedList.splice(index, 0, reorderedItem);
+                          
+                          // Assign sequential orders
+                          const finalWithOrders = updatedList.map((st, i) => ({
+                            ...st,
+                            order: i
+                          }));
+                          
+                          // Save back to parent state + DB
+                          const res = await onReorderStatuses(finalWithOrders);
+                          if (!res.success) {
+                            setStatusFormError(res.error || 'Failed to persist new status order');
+                          }
+                        }}
+                        className={cn(
+                          "p-3 flex items-center justify-between hover:bg-slate-50 transition-all gap-4 cursor-grab active:cursor-grabbing group select-none",
+                          isDragged && "opacity-40 bg-indigo-50 border-2 border-dashed border-indigo-200",
+                          isDragOver && "border-t-4 border-indigo-600 bg-indigo-50/70"
+                        )}
+                        id={`status-drag-item-${status.id}`}
+                      >
+                        <div className="flex items-center gap-3 overflow-hidden flex-1">
+                          <GripVertical className="h-3.5 w-3.5 text-slate-350 hover:text-slate-500 shrink-0 cursor-grab" />
+                          <span className={cn("text-[10px] px-2 py-0.5 border rounded uppercase font-bold shrink-0", status.color)}>
+                            {status.label}
+                          </span>
+                          <span className="text-[10px] text-gray-405 font-mono">
+                            Order Index: {status.order}
+                          </span>
+                        </div>
                         
-                        <button
-                          onClick={async () => {
-                            const res = await onDeleteStatus(status.id);
-                            if (!res.success) {
-                              setStatusFormError(res.error || 'Check status constraints');
-                            } else {
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            onClick={() => {
+                              setEditingStatusId(status.id);
+                              setStatusFormName(status.label);
+                              setStatusFormColor(status.color);
+                              setStatusFormOrder(status.order);
                               setStatusFormError('');
-                            }
-                          }}
-                          className="text-rose-600 hover:text-rose-800 shrink-0 p-1"
-                          title="Delete status option"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                              setIsCreatingStatus(false);
+                            }}
+                            className="text-indigo-650 hover:text-indigo-800 text-xs font-bold font-sans"
+                          >
+                            Modify
+                          </button>
+                          
+                          <button
+                            onClick={async () => {
+                              const res = await onDeleteStatus(status.id);
+                              if (!res.success) {
+                                setStatusFormError(res.error || 'Check status constraints');
+                              } else {
+                                setStatusFormError('');
+                              }
+                            }}
+                            className="text-rose-600 hover:text-rose-800 shrink-0 p-1"
+                            title="Delete status option"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

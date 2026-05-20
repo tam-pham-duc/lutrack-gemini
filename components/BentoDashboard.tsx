@@ -20,6 +20,7 @@ import {
 import { Task, Project, Client, ActivityLog, WorkspaceMember, TaskStatus } from '../lib/types';
 import { cn } from '../lib/utils';
 import { GenericComments } from './GenericComments';
+import { UnifiedTaskStore } from '../lib/taskStore';
 
 interface BentoDashboardProps {
   tasks: Task[];
@@ -315,7 +316,7 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
                       <div className="mt-2 flex items-center text-[10px] text-amber-700 gap-1.5 bg-amber-50/50 p-2 rounded-lg border border-amber-100/50 font-medium">
                         <CornerDownRight className="h-3 w-3 shrink-0" />
                         <span className="truncate">
-                          Blocked by: {tasks.find(tk => tk.id === t.blocked_by_ids[0])?.title || 'Another task'}
+                          Blocked by: {UnifiedTaskStore.getTask(t.blocked_by_ids[0])?.title || 'Another task'}
                         </span>
                       </div>
                     )}

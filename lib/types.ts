@@ -56,6 +56,13 @@ export interface TaskStatus {
   order: number;
 }
 
+export interface TaskChecklistItem {
+  title: string;
+  description: string;
+  priority: string;
+  done?: boolean;
+}
+
 export interface Task {
   id: string;
   workspace_id: string;
@@ -71,6 +78,7 @@ export interface Task {
   created_by: string;
   assignee_ids: string[]; // references of WorkspaceMember.id
   blocked_by_ids: string[]; // list of Task.ids that block this task
+  checklist?: TaskChecklistItem[];
 }
 
 export interface Comment {
